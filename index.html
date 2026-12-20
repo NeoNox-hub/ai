@@ -1,0 +1,815 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Frog Leap — 개구리 점프킹</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: linear-gradient(155deg, #0d3a3c 0%, #2b6f63 45%, #88c97a 82%, #f4dc8a 100%); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    body { display: grid; place-items: center; overflow: hidden; }
+    .wrap { position: relative; width: min(100vw, 1100px); height: min(100vh, 760px); padding: 18px; }
+    canvas { display: block; width: 100%; height: 100%; border: 2px solid #5ca37d; border-radius: 20px; background: #143f42; box-shadow: 0 28px 80px #06211e, 0 0 0 1px #b8ffcf22 inset; touch-action: none; }
+    .hud { position: absolute; inset: 34px 36px auto; display: flex; justify-content: space-between; pointer-events: none; color: #ebffec; z-index: 2; }
+    .brand { font-weight: 900; letter-spacing: .1em; font-size: 15px; text-shadow: 0 2px #0f3626; }
+    .hint { padding: 9px 13px; border: 1px solid #6ec28f88; border-radius: 999px; background: #10382fcc; font-size: 12px; color: #e2ffe8; backdrop-filter: blur(6px); }
+    .charge { position: absolute; left: 50%; bottom: 33px; translate: -50% 0; width: min(390px, 70%); pointer-events: none; z-index: 3; }
+    .charge-label { display: flex; justify-content: space-between; color: #d5ffcf; font-size: 11px; font-weight: 800; letter-spacing: .13em; text-transform: uppercase; margin-bottom: 7px; text-shadow: 0 1px 4px #0c2b23; }
+    .meter { height: 14px; padding: 3px; border: 1px solid #75c98f; border-radius: 99px; background: #0d2b24cc; box-shadow: 0 4px 20px #061c18; }
+    .fill { width: 0%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #62f0b8, #b8f25a 52%, #ffd85c); box-shadow: 0 0 16px #89f08a; transition: width .04s linear; }
+    .status { text-align: center; color: #f2ffeb; font-size: 13px; font-weight: 700; margin-top: 8px; text-shadow: 0 1px 5px #0b261e; }
+    .touch-controls { display: none; position: absolute; left: 26px; right: 26px; bottom: 24px; justify-content: space-between; z-index: 4; pointer-events: none; }
+    .move-controls { display: flex; gap: 8px; }
+    .touch-controls button { width: 58px; height: 58px; border: 1px solid #82d198; border-radius: 16px; color: #f2ffef; background: #144032cc; box-shadow: 0 8px 20px #061c1888; backdrop-filter: blur(8px); font-size: 20px; font-weight: 900; pointer-events: auto; touch-action: none; user-select: none; }
+    .touch-controls button:active { transform: translateY(2px); background: #3da368e6; }
+    #jumpBtn { width: 70px; border-radius: 50%; background: #e67e9bcc; border-color: #ffc2d4; }
+    @media (max-width: 600px), (pointer: coarse) { .wrap { padding: 8px; height: 100dvh; } .hud { inset: 20px 20px auto; } .hint { font-size: 9px; } .brand { font-size: 12px; } .charge { bottom: 92px; width: 56%; } .status { font-size: 11px; } .touch-controls { display: flex; } }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <canvas id="game" tabindex="0" aria-label="개구리 점프킹 게임"></canvas>
+    <div class="hud"><div class="brand">FROG LEAP // 연못 탈출</div><div class="hint">← → 방향 · SPACE 충전 / 점프 · R 다시 시작</div></div>
+    <div class="charge"><div class="charge-label"><span>개구리 점프 파워</span><span id="powerText">0%</span></div><div class="meter"><div class="fill" id="fill"></div></div><div class="status" id="status">연잎 위에서 SPACE를 눌러보세요</div></div>
+    <div class="touch-controls" aria-label="터치 조작">
+      <div class="move-controls">
+        <button id="leftBtn" type="button" aria-label="왼쪽 이동">←</button>
+        <button id="rightBtn" type="button" aria-label="오른쪽 이동">→</button>
+      </div>
+      <button id="jumpBtn" type="button" aria-label="점프 충전 및 도약">↑</button>
+    </div>
+  </main>
+  <script>
+    (() => {
+      const canvas = document.querySelector('#game'), ctx = canvas.getContext('2d');
+      const fill = document.querySelector('#fill'), powerText = document.querySelector('#powerText'), status = document.querySelector('#status');
+      const W = 960, H = 640, worldH = 3100;
+      let scaleX = 1, scaleY = 1, dpr = 1, keys = {}, charging = false, charge = 0, camera = worldH - H, gameOver = false, won = false;
+      const player = { x: 150, y: 2760, w: 29, h: 39, vx: 0, vy: 0, grounded: true, coyote: 0, squash: 0, stretch: 0, facing: 1, blink: 2.5, crownLag: 0 };
+      const platforms = [
+        [0, 2800, 960, 300], [70, 2615, 190, 25], [420, 2440, 180, 25], [735, 2260, 170, 25],
+        [470, 2050, 170, 25], [150, 1860, 190, 25], [680, 1650, 180, 25], [365, 1430, 175, 25],
+        [80, 1225, 180, 25], [510, 1010, 180, 25], [760, 800, 150, 25], [410, 595, 180, 25],
+        [120, 390, 175, 25], [540, 215, 185, 25], [350, 35, 240, 25]
+      ].map(([x,y,w,h], i) => ({x,y,w,h, hue: i % 3, seed: (i * 37 + 13) % 100}));
+      const particles = [];
+      const fireflies = Array.from({length: 95}, (_, i) => ({
+        x: Math.random()*W, y: Math.random()*worldH,
+        r: Math.random()*2.2 + 0.9, phase: Math.random()*Math.PI*2,
+        drift: 10 + Math.random()*18, speed: 0.7 + Math.random()*1.4,
+        warm: i % 3 !== 0
+      }));
+      const clouds = Array.from({length: 12}, (_, i) => ({
+        x: (i * 173) % (W + 180) - 90,
+        y: 80 + i * 165,
+        s: 0.75 + (i % 4) * 0.28,
+        spd: 6 + (i % 3) * 5
+      }));
+      const bambooStalks = [
+        {x: 34, w: 14, h: 2550, layer: 0.35}, {x: 68, w: 10, h: 2150, layer: 0.45},
+        {x: 912, w: 15, h: 2650, layer: 0.35}, {x: 878, w: 11, h: 2050, layer: 0.45},
+        {x: 138, w: 8, h: 1350, layer: 0.25}, {x: 816, w: 9, h: 1550, layer: 0.25}
+      ];
+      const dragonflies = [
+        {y: 2520, spd: 58, phase: 0.4, color: '#6ef0e5'},
+        {y: 1980, spd: -46, phase: 2.1, color: '#ffd36e'},
+        {y: 1320, spd: 52, phase: 4.0, color: '#ff8fb8'},
+        {y: 720, spd: -62, phase: 1.3, color: '#8ef5ff'}
+      ];
+      const clamp = (n,a,b) => Math.max(a, Math.min(b,n));
+      const lerp = (a,b,t) => a + (b-a)*t;
+      const lerpColor = (c1, c2, t) => `rgb(${Math.round(lerp(c1[0],c2[0],t))},${Math.round(lerp(c1[1],c2[1],t))},${Math.round(lerp(c1[2],c2[2],t))})`;
+      const skyStops = [
+        { p: 0.0, top: [20, 72, 74],   mid: [42, 118, 102], bot: [16, 48, 52] },
+        { p: 0.38, top: [46, 118, 96], mid: [108, 178, 122], bot: [34, 82, 70] },
+        { p: 0.72, top: [72, 162, 176], mid: [162, 224, 184], bot: [84, 152, 118] },
+        { p: 1.0, top: [64, 152, 226], mid: [148, 224, 248], bot: [255, 242, 184] }
+      ];
+      function getSkyGradient(progress) {
+        let a = skyStops[0], b = skyStops[skyStops.length-1];
+        for (let i = 0; i < skyStops.length - 1; i++) {
+          if (progress >= skyStops[i].p && progress <= skyStops[i+1].p) { a = skyStops[i]; b = skyStops[i+1]; break; }
+        }
+        const t = a.p === b.p ? 0 : (progress - a.p) / (b.p - a.p);
+        const g = ctx.createLinearGradient(0, 0, 0, H);
+        g.addColorStop(0, lerpColor(a.top, b.top, t));
+        g.addColorStop(0.56, lerpColor(a.mid, b.mid, t));
+        g.addColorStop(1, lerpColor(a.bot, b.bot, t));
+        return g;
+      }
+      function resize() { const rect = canvas.getBoundingClientRect(); dpr = Math.min(devicePixelRatio || 1, 2); canvas.width = rect.width*dpr; canvas.height = rect.height*dpr; scaleX = canvas.width/W; scaleY = canvas.height/H; }
+      addEventListener('resize', resize); resize();
+      addEventListener('keydown', e => { if (['Space','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault(); keys[e.code] = true; if (e.code === 'KeyR') reset(); if (e.code === 'Space' && !gameOver && !won && player.grounded) { charging = true; status.textContent = 'SPACE를 떼면 도약합니다'; } });
+      addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'Space' && charging) jump(); });
+      const bindHold = (id, code) => {
+        const button = document.querySelector(id);
+        button.addEventListener('pointerdown', e => { e.preventDefault(); button.setPointerCapture(e.pointerId); keys[code] = true; });
+        button.addEventListener('pointerup', e => { e.preventDefault(); keys[code] = false; });
+        button.addEventListener('pointercancel', () => { keys[code] = false; });
+      };
+      bindHold('#leftBtn', 'ArrowLeft');
+      bindHold('#rightBtn', 'ArrowRight');
+      const jumpBtn = document.querySelector('#jumpBtn');
+      jumpBtn.addEventListener('pointerdown', e => { e.preventDefault(); jumpBtn.setPointerCapture(e.pointerId); if (!gameOver && !won && player.grounded) { charging = true; status.textContent = '손을 떼면 도약합니다'; } });
+      jumpBtn.addEventListener('pointerup', e => { e.preventDefault(); if (charging) jump(); });
+      jumpBtn.addEventListener('pointercancel', () => { if (charging) jump(); });
+      function jump() { charging = false; if (!player.grounded) return; const p = clamp(charge, .08, 1); const dir = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0); if (dir) player.facing = dir; player.vy = -(620 + p*900); player.vx = dir * (120 + p*330); player.grounded = false; player.coyote = 0; player.squash = -.45 - p*.35; player.stretch = .55 + p*.4; burst(player.x+player.w/2, player.y+player.h, '#9ef7ff', 10); burst(player.x+player.w/2, player.y+player.h, '#c8ffb0', 5); charge = 0; status.textContent = p > .72 ? '개굴! 초강력 도약!' : '폴짝!'; }
+      function reset() { player.x=150; player.y=2760; player.vx=0; player.vy=0; player.grounded=true; player.coyote=0; player.squash=0; player.stretch=0; player.facing=1; player.blink=2.5; player.crownLag=0; camera=worldH-H; charge=0; charging=false; gameOver=false; won=false; status.textContent='연잎 위에서 SPACE를 눌러보세요'; particles.length=0; }
+      function burst(x,y,color,count) { for(let i=0;i<count;i++) particles.push({x,y,vx:(Math.random()-.5)*170,vy:(Math.random()-.7)*170,life:.5+Math.random()*.4,color}); }
+      function update(dt) {
+        if (gameOver || won) return;
+        const wasGrounded = player.grounded;
+        const dir = (keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0);
+        if (dir) player.facing = dir;
+        if (charging && player.grounded) charge = clamp(charge + dt*.7, 0, 1);
+        const oldBottom = player.y + player.h, prevVy = player.vy;
+        player.vx += (dir*900 - player.vx*5) * dt;
+        player.vx = clamp(player.vx, -440, 440); player.vy += 1850*dt;
+        player.x += player.vx*dt; player.y += player.vy*dt; player.x = clamp(player.x, 0, W-player.w);
+        player.grounded = false;
+        for (const p of platforms) if (player.vy >= 0 && oldBottom <= p.y+5 && player.y+player.h >= p.y && player.x+player.w-5 > p.x && player.x+5 < p.x+p.w) { player.y=p.y-player.h; player.vy=0; player.grounded=true; if (!wasGrounded) player.squash = Math.min(1, Math.abs(prevVy)/800 + .28); break; }
+        player.squash += (0 - player.squash) * Math.min(1, dt * 11);
+        player.stretch += (0 - player.stretch) * Math.min(1, dt * 8);
+        player.crownLag += (clamp(player.vy * 0.012, -5, 9) - player.crownLag) * Math.min(1, dt * 12);
+        player.blink -= dt;
+        if (player.blink < -0.13) player.blink = 1.8 + Math.random() * 2.8;
+        if (player.grounded) { player.coyote=.1; if (Math.abs(player.vx)>30) burst(player.x+player.w/2,player.y+player.h,'#b6f09c',1); }
+        else player.coyote=Math.max(0,player.coyote-dt);
+        if (charging && charge > .62 && Math.random() < dt * 8) {
+          particles.push({ x: player.x + player.w/2 + (Math.random()>.5?1:-1)*15, y: player.y + 8, vx: (Math.random()-.5)*70, vy: -90 - Math.random()*50, life: .35, color: '#9eeeff' });
+        }
+        if (player.grounded && !wasGrounded && !charging) status.textContent = '착지! · 다음 연잎으로 폴짝';
+        camera += (clamp(player.y-H*.55, 0, worldH-H)-camera)*Math.min(1,dt*5);
+        for (let i=particles.length-1;i>=0;i--) { const q=particles[i]; q.life-=dt; q.x+=q.vx*dt; q.y+=q.vy*dt; q.vy+=400*dt; if(q.life<=0) particles.splice(i,1); }
+        if (player.y > worldH+100) { gameOver=true; status.textContent='풍덩! 추락했습니다 · R로 다시 시작'; }
+        if (player.y < 90) { won=true; status.textContent='개굴! 황금 연꽃 정상 도착! · R로 다시 플레이'; }
+        const pct = Math.round(charge*100); fill.style.width=pct+'%'; powerText.textContent=pct+'%';
+      }
+      function drawBackground(t, progress) {
+        // 높이에 따라 연못 → 숲 → 아침 햇살 → 푸른 하늘로 변하는 배경
+        ctx.fillStyle = getSkyGradient(progress);
+        ctx.fillRect(0, 0, W, H);
+
+        // 상단 햇살 & 광선
+        const sunY = lerp(-80, 120, Math.pow(progress, 1.3));
+        const sunX = 760;
+        const sunAlpha = clamp((progress - 0.18) / 0.55, 0, 1);
+        if (sunAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = sunAlpha * 0.25;
+          ctx.fillStyle = '#fff6b8';
+          for (let i = 0; i < 8; i++) {
+            const a = t * 0.08 + i * (Math.PI / 4);
+            ctx.beginPath();
+            ctx.moveTo(sunX, sunY);
+            ctx.lineTo(sunX + Math.cos(a - 0.1) * 600, sunY + Math.sin(a - 0.1) * 600);
+            ctx.lineTo(sunX + Math.cos(a + 0.1) * 600, sunY + Math.sin(a + 0.1) * 600);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.globalAlpha = sunAlpha;
+          const sunGlow = ctx.createRadialGradient(sunX, sunY, 12, sunX, sunY, 130);
+          sunGlow.addColorStop(0, '#fffde0');
+          sunGlow.addColorStop(0.35, '#ffe885cc');
+          sunGlow.addColorStop(1, 'rgba(255, 240, 170, 0)');
+          ctx.fillStyle = sunGlow;
+          ctx.beginPath(); ctx.arc(sunX, sunY, 130, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        }
+
+        // 먼 산과 숲 실루엣 (패럴랙스 — 위로 오를수록 산이 아래로 멀어짐)
+        const hillBase = 480 + progress * 360;
+        ctx.fillStyle = lerpColor([18, 64, 58], [94, 176, 152], progress);
+        ctx.globalAlpha = 0.5;
+        ctx.beginPath();
+        ctx.moveTo(0, H);
+        ctx.lineTo(0, hillBase - 140);
+        ctx.quadraticCurveTo(180, hillBase - 260, 380, hillBase - 150);
+        ctx.quadraticCurveTo(610, hillBase - 290, 810, hillBase - 170);
+        ctx.quadraticCurveTo(910, hillBase - 210, W, hillBase - 120);
+        ctx.lineTo(W, H);
+        ctx.closePath();
+        ctx.fill();
+
+        // 은은한 먼 폭포 줄기
+        const fallTop = Math.max(0, hillBase - 235);
+        if (fallTop < H) {
+          ctx.fillStyle = 'rgba(205, 250, 255, 0.18)';
+          const fallX = 560;
+          ctx.fillRect(fallX, fallTop, 26, H - fallTop);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+          const span = Math.max(1, H - fallTop);
+          for (let i = 0; i < 6; i++) {
+            const fy = fallTop + ((t * 95 + i * 75) % span);
+            ctx.fillRect(fallX + 4 + (i % 3) * 7, fy, 3, Math.min(28, H - fy));
+          }
+        }
+        ctx.globalAlpha = 1;
+
+        // 좌우에 흐르는 몽글몽글 구름
+        for (const c of clouds) {
+          const cy = (c.y - camera * 0.42);
+          if (cy < -90 || cy > H + 90) continue;
+          const cx = ((c.x + t * c.spd) % (W + 220)) - 110;
+          ctx.fillStyle = progress > 0.45 ? 'rgba(255, 255, 248, 0.72)' : 'rgba(208, 245, 232, 0.22)';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 26 * c.s, 0, Math.PI * 2);
+          ctx.arc(cx + 28 * c.s, cy - 8 * c.s, 30 * c.s, 0, Math.PI * 2);
+          ctx.arc(cx + 60 * c.s, cy, 24 * c.s, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 양옆을 감싸는 대나무 줄기와 잎사귀 (패럴랙스)
+        for (const b of bambooStalks) {
+          const sway = Math.sin(t * 0.9 + b.x) * 4;
+          const bottomY = worldH - camera * b.layer - (1 - b.layer) * 200;
+          const topY = bottomY - b.h;
+          ctx.save();
+          ctx.globalAlpha = b.layer < 0.3 ? 0.24 : 0.42;
+          ctx.fillStyle = b.layer < 0.3 ? '#225e49' : '#1b4f3a';
+          ctx.fillRect(b.x + sway * 0.4, topY, b.w, b.h);
+          ctx.fillStyle = '#4c9e6c';
+          for (let ny = bottomY; ny > topY; ny -= 88) {
+            if (ny < -40 || ny > H + 40) continue;
+            ctx.fillRect(b.x + sway * 0.4 - 2, ny, b.w + 4, 4);
+            // 뻗어나온 대나무 잎
+            const side = b.x < W / 2 ? 1 : -1;
+            ctx.beginPath();
+            ctx.ellipse(b.x + sway * 0.4 + side * 18, ny - 6, 15, 4, side * -0.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+      }
+
+      function draw() {
+        const t = performance.now() / 1000;
+        const progress = clamp(1 - camera / (worldH - H), 0, 1);
+        ctx.setTransform(scaleX,0,0,scaleY,0,0); ctx.clearRect(0,0,W,H);
+        drawBackground(t, progress);
+
+        ctx.save(); ctx.translate(0,-camera);
+
+        // 배경을 날아다니는 잠자리들
+        for (const d of dragonflies) {
+          if (d.y < camera - 60 || d.y > camera + H + 60) continue;
+          const dx = d.spd > 0 ? ((t * d.spd + d.phase * 150) % (W + 140)) - 70 : W + 70 - (((t * -d.spd + d.phase * 150) % (W + 140)));
+          const dy = d.y + Math.sin(t * 3 + d.phase) * 14;
+          const dir = d.spd > 0 ? 1 : -1;
+          ctx.save();
+          ctx.translate(dx, dy);
+          ctx.scale(dir, 1);
+          ctx.globalAlpha = 0.65;
+          // 얇은 날개 파닥임
+          const flap = Math.sin(t * 42 + d.phase) * 3;
+          ctx.fillStyle = 'rgba(235, 255, 255, 0.72)';
+          ctx.beginPath();
+          ctx.ellipse(-2, -5 + flap, 9, 2.8, -0.35, 0, Math.PI * 2);
+          ctx.ellipse(-6, -4 - flap, 7, 2.4, -0.6, 0, Math.PI * 2);
+          ctx.fill();
+          // 몸통
+          ctx.strokeStyle = d.color;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(6, 0); ctx.stroke();
+          ctx.fillStyle = '#18382e';
+          ctx.beginPath(); ctx.arc(7, 0, 2.4, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        }
+
+        // 반딧불이(아래) / 꽃가루 햇빛 먼지(위)
+        for (const f of fireflies) {
+          const fy = f.y + Math.sin(t * f.speed + f.phase) * 10;
+          if (fy < camera - 20 || fy > camera + H + 20) continue;
+          const fx = f.x + Math.cos(t * f.speed * 0.7 + f.phase) * f.drift;
+          const pulse = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 2.5 + f.phase));
+          const high = clamp(1 - fy / worldH, 0, 1);
+          ctx.globalAlpha = pulse * (high > 0.7 ? 0.55 : 0.85);
+          ctx.fillStyle = high > 0.72 ? '#ffffff' : (f.warm ? '#fff38a' : '#9dff9e');
+          ctx.beginPath(); ctx.arc(fx, fy, f.r * (high > 0.7 ? 0.85 : 1.05), 0, Math.PI * 2); ctx.fill();
+          if (high < 0.72) {
+            ctx.globalAlpha = pulse * 0.25;
+            ctx.beginPath(); ctx.arc(fx, fy, f.r * 3.1, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+        ctx.globalAlpha = 1;
+
+        for (const p of platforms) drawPlatform(p, t);
+        for (const q of particles) { ctx.globalAlpha=clamp(q.life*2,0,1); ctx.fillStyle=q.color; ctx.beginPath(); ctx.arc(q.x,q.y,2+q.life*3,0,Math.PI*2); ctx.fill(); }
+        ctx.globalAlpha = 1;
+        drawPlayer();
+        ctx.restore();
+
+        if (gameOver || won) {
+          ctx.fillStyle = won ? 'rgba(18, 62, 48, 0.72)' : 'rgba(10, 36, 42, 0.78)';
+          ctx.fillRect(0, 0, W, H);
+          ctx.textAlign = 'center';
+          ctx.fillStyle = won ? '#fff28f' : '#d2f7ff';
+          ctx.font = '900 36px system-ui';
+          ctx.fillText(won ? '개굴! 정상 도착!' : '풍덩!', W / 2, H / 2 - 14);
+          ctx.font = '600 15px system-ui';
+          ctx.fillStyle = '#e6ffec';
+          ctx.fillText('R 키를 눌러 다시 시작', W / 2, H / 2 + 24);
+        }
+      }
+
+      function drawPlatform(p, t = 0) {
+        // 맨 아래 시작 지점: 연못 & 물가 잔디 둑
+        if (p.y === 2800) {
+          // 연못 뒷쪽 갈대 & 부들
+          const reeds = [45, 95, 340, 385, 620, 675, 835, 895];
+          for (const rx of reeds) {
+            const sway = Math.sin(t * 1.6 + rx) * 4;
+            ctx.strokeStyle = '#337a49';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(rx, p.y + 4);
+            ctx.quadraticCurveTo(rx + sway * 0.5, p.y - 45, rx + sway, p.y - 78 - (rx % 3) * 14);
+            ctx.stroke();
+            if (rx % 2 === 1) {
+              ctx.fillStyle = '#6b4226';
+              ctx.beginPath();
+              ctx.ellipse(rx + sway * 0.85, p.y - 60 - (rx % 3) * 10, 5.5, 16, sway * 0.015, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          // 연못 수면
+          const waterGrad = ctx.createLinearGradient(0, p.y, 0, p.y + p.h);
+          waterGrad.addColorStop(0, '#2ea8a0');
+          waterGrad.addColorStop(0.3, '#1a757a');
+          waterGrad.addColorStop(1, '#0d3f4a');
+          ctx.fillStyle = waterGrad;
+          ctx.fillRect(p.x, p.y, p.w, p.h);
+          // 출렁이는 물결 하이라이트
+          ctx.strokeStyle = 'rgba(195, 255, 245, 0.32)';
+          ctx.lineWidth = 2.5;
+          for (let i = 0; i < 6; i++) {
+            const ry = p.y + 22 + i * 38;
+            ctx.beginPath();
+            for (let x = 0; x <= p.w; x += 40) {
+              const y = ry + Math.sin(t * 1.8 + x * 0.02 + i) * 4;
+              if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+          }
+          // 윗부분 잔디 둑
+          const bankGrad = ctx.createLinearGradient(0, p.y - 4, 0, p.y + 28);
+          bankGrad.addColorStop(0, '#72d45b');
+          bankGrad.addColorStop(0.6, '#3ea14a');
+          bankGrad.addColorStop(1, '#266939');
+          ctx.fillStyle = bankGrad;
+          ctx.beginPath();
+          ctx.moveTo(0, p.y);
+          ctx.lineTo(p.w, p.y);
+          ctx.lineTo(p.w, p.y + 20);
+          for (let x = p.w; x >= 0; x -= 48) {
+            ctx.quadraticCurveTo(x - 24, p.y + 28 + ((x * 7) % 10), x - 48, p.y + 18);
+          }
+          ctx.closePath();
+          ctx.fill();
+          // 물 위 작은 연꽃 장식
+          for (const lx of [520, 770]) {
+            ctx.fillStyle = '#38a852';
+            ctx.beginPath(); ctx.ellipse(lx, p.y + 52, 26, 7, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#ff9bb8';
+            ctx.beginPath();
+            ctx.arc(lx - 4, p.y + 46, 6, Math.PI, 0);
+            ctx.arc(lx + 4, p.y + 46, 6, Math.PI, 0);
+            ctx.arc(lx, p.y + 44, 7, Math.PI, 0);
+            ctx.fill();
+          }
+          return;
+        }
+
+        // 정상(골) 발판: 커다란 황금 연꽃 왕좌 발판 + 대나무 깃발
+        if (p.y === 35) {
+          // 깃대
+          ctx.strokeStyle = '#6ec26b';
+          ctx.lineWidth = 4;
+          ctx.beginPath(); ctx.moveTo(p.x + p.w / 2, p.y); ctx.lineTo(p.x + p.w / 2, p.y - 62); ctx.stroke();
+          // 펄럭이는 깃발
+          const wave = Math.sin(t * 5) * 4;
+          ctx.fillStyle = '#ffd95e';
+          ctx.strokeStyle = '#9e6810';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(p.x + p.w / 2, p.y - 60);
+          ctx.quadraticCurveTo(p.x + p.w / 2 + 24, p.y - 58 + wave, p.x + p.w / 2 + 48, p.y - 47 + wave * 0.6);
+          ctx.quadraticCurveTo(p.x + p.w / 2 + 24, p.y - 36 + wave, p.x + p.w / 2, p.y - 36);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // 거대한 연잎 + 분홍 연꽃잎 테두리
+          const leafGrad = ctx.createLinearGradient(0, p.y, 0, p.y + p.h);
+          leafGrad.addColorStop(0, '#9ef06c');
+          leafGrad.addColorStop(1, '#2d8a45');
+          ctx.fillStyle = leafGrad;
+          ctx.strokeStyle = '#1b542b';
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.roundRect(p.x, p.y, p.w, p.h, 12); ctx.fill(); ctx.stroke();
+          // 황금 꽃잎 장식
+          for (let i = 0; i < 7; i++) {
+            const px = p.x + 22 + i * ((p.w - 44) / 6);
+            ctx.fillStyle = i % 2 === 0 ? '#ff91b8' : '#ffe275';
+            ctx.beginPath(); ctx.arc(px, p.y + 4, 9, Math.PI, 0); ctx.fill();
+          }
+          ctx.fillStyle = '#ffffff66';
+          ctx.fillRect(p.x + 18, p.y + 6, p.w - 36, 3);
+          return;
+        }
+
+        // 일반 발판 3종: 0 연잎 / 1 이끼 통나무 / 2 물가 징검돌
+        if (p.hue === 0) {
+          // 싱싱한 연잎 (Lily pad)
+          const g = ctx.createLinearGradient(0, p.y, 0, p.y + p.h);
+          g.addColorStop(0, '#8ef066');
+          g.addColorStop(0.55, '#42b850');
+          g.addColorStop(1, '#216e34');
+          ctx.fillStyle = g;
+          ctx.strokeStyle = '#184a26';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.roundRect(p.x, p.y, p.w, p.h, 12);
+          ctx.fill();
+          ctx.stroke();
+          // 연잎 결
+          ctx.strokeStyle = 'rgba(205, 255, 175, 0.45)';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(p.x + 16, p.y + 8);
+          ctx.quadraticCurveTo(p.x + p.w / 2, p.y + 3, p.x + p.w - 16, p.y + 8);
+          ctx.stroke();
+          // 가장자리 살짝 분홍 연꽃 봉오리
+          const fx = p.seed > 50 ? p.x + 18 : p.x + p.w - 18;
+          ctx.fillStyle = '#ff96b8';
+          ctx.beginPath();
+          ctx.arc(fx, p.y - 2, 6, Math.PI, 0);
+          ctx.fill();
+          ctx.fillStyle = '#ffd966';
+          ctx.beginPath();
+          ctx.arc(fx, p.y - 3, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (p.hue === 1) {
+          // 이끼 낀 통나무 (Mossy log)
+          const g = ctx.createLinearGradient(0, p.y, 0, p.y + p.h);
+          g.addColorStop(0, '#a87042');
+          g.addColorStop(0.55, '#784828');
+          g.addColorStop(1, '#4a2a15');
+          ctx.fillStyle = g;
+          ctx.strokeStyle = '#331c0d';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.roundRect(p.x, p.y, p.w, p.h, 10);
+          ctx.fill();
+          ctx.stroke();
+          // 나무결 줄
+          ctx.strokeStyle = 'rgba(255, 210, 165, 0.25)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(p.x + 18, p.y + 15);
+          ctx.lineTo(p.x + p.w - 22, p.y + 15);
+          ctx.stroke();
+          // 위에 덮인 초록 이끼
+          ctx.fillStyle = '#6fd459';
+          ctx.beginPath();
+          ctx.moveTo(p.x + 8, p.y + 1);
+          ctx.lineTo(p.x + p.w - 8, p.y + 1);
+          ctx.quadraticCurveTo(p.x + p.w - 12, p.y + 12, p.x + p.w - 30, p.y + 8);
+          ctx.quadraticCurveTo(p.x + p.w / 2, p.y + 14, p.x + 32, p.y + 8);
+          ctx.quadraticCurveTo(p.x + 14, p.y + 12, p.x + 8, p.y + 1);
+          ctx.fill();
+          // 작은 빨간 버섯 장식
+          const mx = p.seed > 45 ? p.x + p.w - 24 : p.x + 24;
+          ctx.fillStyle = '#fff0d6';
+          ctx.fillRect(mx - 2, p.y - 6, 4, 7);
+          ctx.fillStyle = '#ff6b72';
+          ctx.beginPath(); ctx.arc(mx, p.y - 6, 6, Math.PI, 0); ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath(); ctx.arc(mx - 2, p.y - 8, 1.1, 0, Math.PI * 2); ctx.arc(mx + 2, p.y - 7.5, 1, 0, Math.PI * 2); ctx.fill();
+        } else {
+          // 이끼 낀 물가 징검돌 (Stepping stone)
+          const g = ctx.createLinearGradient(0, p.y, 0, p.y + p.h);
+          g.addColorStop(0, '#9fbdb5');
+          g.addColorStop(0.55, '#648580');
+          g.addColorStop(1, '#395452');
+          ctx.fillStyle = g;
+          ctx.strokeStyle = '#243a38';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.roundRect(p.x, p.y, p.w, p.h, 11);
+          ctx.fill();
+          ctx.stroke();
+          // 촉촉한 물광 하이라이트
+          ctx.fillStyle = 'rgba(220, 255, 245, 0.36)';
+          ctx.beginPath(); ctx.roundRect(p.x + 14, p.y + 4, p.w - 28, 4, 2); ctx.fill();
+          // 살짝 늘어진 덩굴 잎
+          ctx.strokeStyle = '#47ab52';
+          ctx.lineWidth = 2;
+          const vx = p.x + (p.seed % 60) + 30;
+          ctx.beginPath();
+          ctx.moveTo(vx, p.y + p.h - 2);
+          ctx.quadraticCurveTo(vx + Math.sin(t * 2 + p.seed) * 3, p.y + p.h + 12, vx + 4, p.y + p.h + 22);
+          ctx.stroke();
+          ctx.fillStyle = '#6fd459';
+          ctx.beginPath();
+          ctx.ellipse(vx + 5, p.y + p.h + 12, 4.5, 2.5, 0.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      function drawPlayer() {
+        const t = performance.now() / 1000;
+        const cx = player.x + player.w / 2, bottom = player.y + player.h;
+        const dir = player.facing || 1;
+        const isCharging = charging && player.grounded;
+        const isFallingFast = !player.grounded && player.vy > 480;
+        const isRising = !player.grounded && player.vy < -120;
+        const chargeSquash = isCharging ? charge * 0.34 : 0;
+        const fallStretch = isFallingFast ? Math.min(0.22, (player.vy - 480) / 1500) : 0;
+        const totalSquash = player.squash + chargeSquash - player.stretch * 0.3 - fallStretch;
+        const sx = clamp(1 + totalSquash * 0.38, 0.72, 1.48);
+        const sy = clamp(1 - totalSquash * 0.34, 0.62, 1.38);
+        const shakeX = isCharging && charge > 0.25 ? Math.sin(t * 62) * (charge * 2.4) : 0;
+        const hopBob = player.grounded && !isCharging && Math.abs(player.vx) > 25 ? Math.abs(Math.sin(t * 15)) * 3.2 : 0;
+        const tilt = player.grounded ? (isCharging ? dir * charge * 0.08 : clamp(player.vx / 1800, -0.18, 0.18)) : clamp(player.vx / 1100, -0.35, 0.35);
+        const blinkClosed = !won && !gameOver && !isCharging && !isFallingFast && player.blink < 0;
+
+        // 가장 가까운 아래 발판에 그림자 투사
+        let shadowY = null;
+        for (const p of platforms) {
+          if (p.y >= bottom - 2 && cx > p.x - 10 && cx < p.x + p.w + 10) {
+            if (shadowY === null || p.y < shadowY) shadowY = p.y;
+          }
+        }
+        if (shadowY !== null && shadowY - bottom < 260) {
+          const dist = Math.max(0, shadowY - bottom);
+          const fade = 1 - dist / 260;
+          ctx.fillStyle = `rgba(5, 8, 23, ${(0.42 * fade).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(cx, shadowY + 2, 18 * sx * (0.55 + 0.45 * fade), 4.5 * (0.55 + 0.45 * fade), 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.save();
+        ctx.translate(cx + shakeX, bottom - hopBob);
+        ctx.rotate(tilt);
+        ctx.scale(sx, sy);
+
+        // 펄럭이는 빨간 망토/스카프 (속도 기반)
+        const capeWave = Math.sin(t * 12) * 3.5;
+        const capeDx = clamp(-dir * 16 - player.vx * 0.045, -34, 34);
+        const capeDy = clamp(8 - player.vy * 0.02 + capeWave, -14, 24);
+        ctx.fillStyle = '#e63956';
+        ctx.strokeStyle = '#6b1224';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-dir * 6, -19);
+        ctx.quadraticCurveTo(capeDx * 0.6, -16 + capeDy * 0.35, capeDx, -10 + capeDy);
+        ctx.quadraticCurveTo(capeDx * 0.72, -3 + capeDy * 0.65, -dir * 4, -12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // 개구리 뒷다리 (점프/낙하 시 쭉 뻗거나 접힘)
+        const legSpread = isRising ? 3 : isFallingFast ? 7 : isCharging ? 6 : 2;
+        const legDrop = isRising ? 5 : isFallingFast ? -3 : 0;
+        const legWalk = player.grounded && !isCharging && Math.abs(player.vx) > 25 ? Math.sin(t * 15) * 4 : 0;
+        ctx.fillStyle = '#3fb848';
+        ctx.strokeStyle = '#1b4724';
+        ctx.lineWidth = 1.8;
+        for (const side of [-1, 1]) {
+          const swing = side * legWalk;
+          ctx.beginPath();
+          ctx.ellipse(side * (11 + legSpread * 0.55), -7 + legDrop * 0.5 + swing * 0.4, 7.2, 5.2, side * (isRising ? 0.5 : -0.25), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          // 물갈퀴 발
+          ctx.fillStyle = '#ffcb47';
+          ctx.beginPath();
+          ctx.moveTo(side * (9 + legSpread * 0.5), -3 + legDrop + swing * 0.5);
+          ctx.lineTo(side * (19 + legSpread * 0.7), -1 + legDrop + swing * 0.5);
+          ctx.lineTo(side * (15 + legSpread * 0.6), 2 + legDrop + swing * 0.5);
+          ctx.lineTo(side * (8 + legSpread * 0.4), 1 + legDrop + swing * 0.5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#3fb848';
+        }
+
+        // 통통한 개구리 몸통
+        const bodyGrad = ctx.createRadialGradient(-4, -22, 3, 0, -17, 20);
+        bodyGrad.addColorStop(0, '#9cf05a');
+        bodyGrad.addColorStop(0.65, '#4fc954');
+        bodyGrad.addColorStop(1, '#267836');
+        ctx.fillStyle = bodyGrad;
+        ctx.strokeStyle = '#183d20';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, -17, 16, 15, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // 연두빛 통통한 배
+        ctx.fillStyle = '#e7ffc0';
+        ctx.beginPath();
+        ctx.ellipse(dir * 1.5, -12, 10, 8.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 목 스카프 매듭
+        ctx.fillStyle = '#ff4f6d';
+        ctx.strokeStyle = '#6b1224';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(-12, -21, 24, 5.5, 3);
+        ctx.fill();
+        ctx.stroke();
+
+        // 앞발(작은 손) — 충전 시 힘주고, 낙하 시 만세!
+        ctx.fillStyle = '#5ed65d';
+        ctx.strokeStyle = '#183d20';
+        ctx.lineWidth = 1.6;
+        for (const side of [-1, 1]) {
+          const armY = isFallingFast ? -27 : isCharging ? -11 : -16;
+          const armX = isFallingFast ? side * 15 : side * 13.5;
+          ctx.beginPath();
+          ctx.ellipse(armX, armY, 4.2, 3.2, side * (isFallingFast ? -0.9 : 0.4), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // 튀어나온 왕눈이 (2개)
+        const eyeY = isFallingFast ? -32.5 : -30.5;
+        const pupilShiftX = dir * 1.7 + (isCharging ? dir * charge * 0.8 : 0);
+        const pupilShiftY = isFallingFast ? 2 : isRising ? -1.8 : (isCharging ? -1 : 0);
+        for (const side of [-1, 1]) {
+          const ex = side * 8.5;
+          // 눈두덩이
+          ctx.fillStyle = '#63d95a';
+          ctx.strokeStyle = '#183d20';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(ex, eyeY, 7.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          if (won) {
+            // 정상 도착: 웃는 눈 ^ ^
+            ctx.strokeStyle = '#182436';
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.arc(ex, eyeY + 2, 4, Math.PI * 1.15, Math.PI * 1.85);
+            ctx.stroke();
+          } else if (gameOver) {
+            // 추락: X X 눈
+            ctx.strokeStyle = '#182436';
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(ex - 3, eyeY - 3); ctx.lineTo(ex + 3, eyeY + 3);
+            ctx.moveTo(ex + 3, eyeY - 3); ctx.lineTo(ex - 3, eyeY + 3);
+            ctx.stroke();
+          } else if (blinkClosed) {
+            ctx.strokeStyle = '#182436';
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(ex - 4, eyeY); ctx.lineTo(ex + 4, eyeY);
+            ctx.stroke();
+          } else {
+            // 흰자
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(ex, eyeY, isFallingFast ? 6.2 : 5.6, 0, Math.PI * 2);
+            ctx.fill();
+            // 충전 시 찡그린 눈썹/눈꺼풀
+            const pr = isFallingFast ? 1.8 : isCharging ? 2.1 : 2.6;
+            ctx.fillStyle = '#182138';
+            ctx.beginPath();
+            ctx.arc(ex + pupilShiftX, eyeY + pupilShiftY, pr, 0, Math.PI * 2);
+            ctx.fill();
+            // 반짝이
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(ex + pupilShiftX - 1, eyeY + pupilShiftY - 1, 1.1, 0, Math.PI * 2);
+            ctx.fill();
+            if (isCharging) {
+              ctx.fillStyle = '#4fc954';
+              ctx.beginPath();
+              ctx.arc(ex, eyeY, 6.2, Math.PI * 1.05, Math.PI * 1.95);
+              ctx.fill();
+              ctx.strokeStyle = '#183d20';
+              ctx.lineWidth = 1.8;
+              ctx.beginPath();
+              ctx.moveTo(ex - 5, eyeY - 2 + (side > 0 ? 2 : -1));
+              ctx.lineTo(ex + 5, eyeY - 2 + (side > 0 ? -1 : 2));
+              ctx.stroke();
+            }
+          }
+        }
+
+        // 발그레한 볼터치
+        ctx.fillStyle = isCharging ? `rgba(255, 95, 115, ${(0.45 + charge * 0.4).toFixed(2)})` : 'rgba(255, 128, 150, 0.52)';
+        ctx.beginPath();
+        ctx.ellipse(-10.5, -23.5, 3.6, 2.1, 0, 0, Math.PI * 2);
+        ctx.ellipse(10.5, -23.5, 3.6, 2.1, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 표정(입)
+        ctx.strokeStyle = '#1b4724';
+        ctx.lineWidth = 2;
+        if (isFallingFast || gameOver) {
+          // 비명 입 O
+          ctx.fillStyle = '#d93d5a';
+          ctx.beginPath();
+          ctx.ellipse(dir * 1, -22.5, 4.5, 5.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          // 혀
+          ctx.fillStyle = '#ff8ea4';
+          ctx.beginPath();
+          ctx.arc(dir * 1, -19.5, 2.6, Math.PI, 0);
+          ctx.fill();
+        } else if (isCharging) {
+          // 이를 꽉 문 집중 입 + 혀 빼꼼
+          ctx.beginPath();
+          ctx.moveTo(-6, -23);
+          ctx.lineTo(6, -23);
+          ctx.stroke();
+          if (charge > 0.35) {
+            ctx.fillStyle = '#ff6f91';
+            ctx.beginPath();
+            ctx.arc(dir * 4.5, -21, 2.8, 0, Math.PI);
+            ctx.fill();
+            ctx.stroke();
+          }
+        } else if (won) {
+          // 활짝 웃는 입
+          ctx.fillStyle = '#e63956';
+          ctx.beginPath();
+          ctx.arc(0, -23.5, 6.2, 0, Math.PI);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          // 능청스러운 개구리 미소
+          ctx.beginPath();
+          ctx.arc(dir * 1, -24.5, 6, 0.2 * Math.PI, 0.8 * Math.PI);
+          ctx.stroke();
+        }
+
+        // 관성에 따라 살짝 뜨는 황금 미니 왕관
+        const crownY = -36 - Math.max(0, player.crownLag * 0.7) + (won ? Math.sin(t * 7) * 2.5 : 0);
+        ctx.save();
+        ctx.translate(dir * 1, crownY);
+        ctx.rotate(dir * 0.1 + clamp(player.vx / 2200, -0.25, 0.25));
+        ctx.fillStyle = '#ffd54f';
+        ctx.strokeStyle = '#7a4f06';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(-7, 2);
+        ctx.lineTo(-8, -7);
+        ctx.lineTo(-3, -3);
+        ctx.lineTo(0, -9);
+        ctx.lineTo(3, -3);
+        ctx.lineTo(8, -7);
+        ctx.lineTo(7, 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ff4f7a';
+        ctx.beginPath();
+        ctx.arc(0, -2.5, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // 풀차지 시 머리 옆 땀방울
+        if (isCharging && charge > 0.45) {
+          const dropY = -30 + ((t * 28) % 9);
+          ctx.fillStyle = '#7ce8ff';
+          ctx.strokeStyle = '#1d5675';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(-dir * 18, dropY - 5);
+          ctx.quadraticCurveTo(-dir * 14, dropY + 1, -dir * 18, dropY + 3);
+          ctx.quadraticCurveTo(-dir * 22, dropY + 1, -dir * 18, dropY - 5);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // 정상 도착 시 왕관 주변 반짝이
+        if (won) {
+          ctx.fillStyle = '#fff5a6';
+          for (let i = 0; i < 4; i++) {
+            const a = t * 3 + i * (Math.PI / 2);
+            const sx2 = Math.cos(a) * 20, sy2 = -28 + Math.sin(a) * 10;
+            ctx.beginPath();
+            ctx.arc(sx2, sy2, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+      }
+      let last=performance.now(); function loop(now) { const dt=Math.min(.033,(now-last)/1000); last=now; update(dt); draw(); requestAnimationFrame(loop); } requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
